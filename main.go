@@ -18,7 +18,7 @@ import (
 	"github.com/gitsync/gitsync/internal/ui"
 )
 
-var version = "0.1.3"
+var version = "0.2.0"
 
 var (
 	okStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#1A7F37", Dark: "#4ADE80"})

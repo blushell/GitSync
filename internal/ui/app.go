@@ -130,12 +130,16 @@ func newModel(opt Options) *model {
 	in.CharLimit = 300
 
 	fl := textinput.New()
-	fl.Placeholder = "type to filter branches"
-	fl.Prompt = "🔍 "
+	fl.Placeholder = "filter branches…"
+	fl.Prompt = "› "
+	fl.PromptStyle = sAccent
+	fl.PlaceholderStyle = sDim
 
 	nb := textinput.New()
 	nb.Placeholder = "feature/my-branch"
-	nb.Prompt = "new branch: "
+	nb.Prompt = "› "
+	nb.PromptStyle = sAccent
+	nb.PlaceholderStyle = sDim
 
 	m := &model{
 		opt:       opt,
@@ -385,15 +389,30 @@ func (m *model) updateReview(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.quit(true)
 		}
-		m.phase = phaseBranch
-		m.filter.SetValue("")
-		m.filter.Focus()
-		m.bCursor = m.defaultBranchCursor()
-		return m, textinput.Blink
+		if m.opt.Branch == "" { // detached HEAD: must choose a branch
+			return m.openBranchPicker()
+		}
+		// quick path: commit on the current branch and push it
+		m.out.TargetBranch = m.opt.Branch
+		m.out.CreateBranch = false
+		m.out.Push = true
+		return m.quit(true)
+	case "b":
+		if m.pushEnabled() {
+			return m.openBranchPicker()
+		}
 	case "q", "esc":
 		return m.quit(false)
 	}
 	return m, nil
+}
+
+func (m *model) openBranchPicker() (tea.Model, tea.Cmd) {
+	m.phase = phaseBranch
+	m.filter.SetValue("")
+	m.filter.Focus()
+	m.bCursor = m.defaultBranchCursor()
+	return m, textinput.Blink
 }
 
 func (m *model) updateEdit(k tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -430,7 +449,7 @@ func (m *model) updateHint(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // ---------- branch picker ----------
 
-// item 0 is always "create new branch"; items 1.. are filtered branches.
+// Rows are the filtered branches followed by one "new branch" row (index len(list)).
 func (m *model) filtered() []gitx.Branch {
 	q := strings.ToLower(strings.TrimSpace(m.filter.Value()))
 	if q == "" {
@@ -448,17 +467,14 @@ func (m *model) filtered() []gitx.Branch {
 func (m *model) defaultBranchCursor() int {
 	for i, b := range m.filtered() {
 		if b.Current {
-			return i + 1
+			return i
 		}
-	}
-	if len(m.filtered()) > 0 {
-		return 1
 	}
 	return 0
 }
 
 func (m *model) clampBranchCursor() {
-	n := len(m.filtered())
+	n := len(m.filtered()) // the "new branch" row
 	if m.bCursor > n {
 		m.bCursor = n
 	}
@@ -470,7 +486,7 @@ func (m *model) clampBranchCursor() {
 func (m *model) updateBranch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	list := m.filtered()
 	switch k.String() {
-	case "up", "ctrl+p":
+	case "up", "ctrl+p", "shift+tab":
 		if m.bCursor > 0 {
 			m.bCursor--
 		}
@@ -485,7 +501,7 @@ func (m *model) updateBranch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filter.Blur()
 		return m, nil
 	case "enter":
-		if m.bCursor == 0 {
+		if m.bCursor >= len(list) {
 			m.newBranch.SetValue(strings.TrimSpace(m.filter.Value()))
 			m.newBranch.CursorEnd()
 			m.newBranch.Focus()
@@ -493,7 +509,7 @@ func (m *model) updateBranch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.phase = phaseNewBranch
 			return m, textinput.Blink
 		}
-		b := list[m.bCursor-1]
+		b := list[m.bCursor]
 		m.out.TargetBranch = b.Name
 		m.out.CreateBranch = false
 		m.out.Push = true
@@ -503,11 +519,7 @@ func (m *model) updateBranch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	before := m.filter.Value()
 	m.filter, cmd = m.filter.Update(k)
 	if m.filter.Value() != before {
-		if len(m.filtered()) > 0 {
-			m.bCursor = 1
-		} else {
-			m.bCursor = 0
-		}
+		m.bCursor = 0 // first match, or the "new branch" row when nothing matches
 	}
 	return m, cmd
 }
@@ -592,16 +604,19 @@ func (m *model) View() string {
 	case phaseBranch:
 		b.WriteString(m.viewBranches())
 	case phaseNewBranch:
-		b.WriteString(sBold.Render("Create a new branch") + "\n")
 		from := m.opt.Branch
 		if from == "" {
 			from = "HEAD"
 		}
-		b.WriteString(sDim.Render("It starts from "+from+"; your changes move with you and are committed there.") + "\n\n")
-		b.WriteString(m.newBranch.View() + "\n")
+		var card strings.Builder
+		card.WriteString(sBold.Render("New branch") + "\n\n")
+		card.WriteString(m.newBranch.View() + "\n")
 		if m.branchNote != "" {
-			b.WriteString(sRed.Render("  "+m.branchNote) + "\n")
+			card.WriteString(sRed.Render(m.branchNote))
+		} else {
+			card.WriteString(sDim.Render("starts from " + from + "; your changes come along"))
 		}
+		b.WriteString(sCardActive.Width(min(m.w-2, 84)).Render(card.String()) + "\n")
 		b.WriteString("\n" + help("enter", "create", "esc", "back"))
 	}
 	return b.String()
@@ -731,7 +746,10 @@ func (m *model) viewReview() string {
 		b.WriteString(sDim.Render(fmt.Sprintf("  ↓ %d more", len(cards)-end)) + "\n")
 	}
 
-	next := "choose branch"
+	next := "commit & push"
+	if m.opt.Branch != "" {
+		next += " to " + m.opt.Branch
+	}
 	if !m.pushEnabled() {
 		next = "commit"
 		if m.opt.DryRun {
@@ -743,7 +761,12 @@ func (m *model) viewReview() string {
 		single = "let it split"
 	}
 	b.WriteString("\n" + help("↑/↓", "select", "e", "edit", "m", "merge into previous", "r", "regenerate", "h", "regenerate w/ hint") + "\n")
-	b.WriteString(help("s", single, "enter", next, "q", "cancel"))
+	if m.pushEnabled() {
+		b.WriteString(help("s", single, "b", "other branch", "q", "cancel") + "\n")
+	} else {
+		b.WriteString(help("s", single, "q", "cancel") + "\n")
+	}
+	b.WriteString(sKey.Render("enter") + " " + sAccent.Render(next))
 	if m.opt.Remote == "" && !m.opt.NoPush {
 		b.WriteString("\n" + sYellow.Render("no git remote configured: commits will be made but not pushed"))
 	}
@@ -751,84 +774,134 @@ func (m *model) viewReview() string {
 }
 
 func (m *model) viewBranches() string {
-	var b strings.Builder
-	b.WriteString(sBold.Render("Where should these commits go?") + "  ")
-	if m.fetching {
-		b.WriteString(m.spin.View() + sDim.Render(" fetching "+m.opt.Remote+" …"))
-	}
-	b.WriteString("\n\n" + m.filter.View() + "\n\n")
-
 	list := m.filtered()
-	rows := []string{}
-	cursorLine := func(i int) string {
-		if i == m.bCursor {
-			return sAccent.Render("▸ ")
+	width := min(m.w-2, 84)
+	inner := width - 2 // lipgloss Width includes the 1-cell padding on each side
+
+	// column width from ALL branches so columns don't jump while filtering
+	nameW := 16
+	for _, br := range m.branches {
+		nameW = max(nameW, len([]rune(br.Name)))
+	}
+	nameW = min(nameW, inner-30)
+
+	// Each row is built twice: styled (normal) and plain (selected, so the
+	// highlight background is not broken up by inner colors).
+	type cell struct{ plain, styled string }
+	var rows []string
+	row := func(selected bool, marker, name, meta, when cell) string {
+		if meta.plain != "" {
+			name.plain = truncate(name.plain, nameW)
 		}
-		return "  "
-	}
-	newLabel := "+ create new branch"
-	if q := strings.TrimSpace(m.filter.Value()); q != "" {
-		newLabel += " " + sBold.Render(q)
-	}
-	if m.bCursor == 0 {
-		rows = append(rows, cursorLine(0)+sAccent.Render(newLabel))
-	} else {
-		rows = append(rows, cursorLine(0)+sGreen.Render(newLabel))
+		pad := strings.Repeat(" ", max(1, nameW+2-len([]rune(name.plain))))
+		used := 2 + len([]rune(name.plain)) + len(pad) + lipgloss.Width(meta.plain) + lipgloss.Width(when.plain)
+		gap := strings.Repeat(" ", max(2, inner-used))
+		if selected {
+			line := marker.plain + " " + name.plain + pad + meta.plain + gap + when.plain
+			return sRowActive.Width(inner).Render(line)
+		}
+		styledName := name.styled
+		if styledName == "" {
+			styledName = name.plain
+		}
+		return marker.styled + " " + styledName + pad + meta.styled + gap + when.styled
 	}
 	for i, br := range list {
-		name := br.Name
-		if i+1 == m.bCursor {
-			name = sAccent.Render(name)
-		} else if br.Current {
-			name = sBold.Render(name)
-		}
-		var tags []string
+		sel := i == m.bCursor
+		marker := cell{" ", " "}
 		if br.Current {
-			tags = append(tags, sBlue.Render("current"))
+			marker = cell{"●", sGreen.Render("●")}
 		}
+		if sel {
+			marker = cell{"❯", ""}
+		}
+		var meta cell
 		switch {
+		case br.Current && br.Remote:
+			meta = cell{"current · on " + m.opt.Remote, sBlue.Render("current") + sDim.Render(" · on "+m.opt.Remote)}
+		case br.Current:
+			meta = cell{"current · not pushed yet", sBlue.Render("current") + sDim.Render(" · not pushed yet")}
 		case br.Local && br.Remote:
-			tags = append(tags, "local+remote")
+			meta = cell{"local · on " + m.opt.Remote, sDim.Render("local · on " + m.opt.Remote)}
 		case br.Local:
-			tags = append(tags, "local only")
-		case br.Remote:
-			tags = append(tags, "remote only")
+			meta = cell{"local only", sDim.Render("local only")}
+		default:
+			meta = cell{m.opt.Remote + " only", sDim.Render(m.opt.Remote + " only")}
 		}
-		if br.Updated != "" {
-			tags = append(tags, br.Updated)
+		name := cell{plain: br.Name}
+		if br.Current {
+			name.styled = sBold.Render(truncate(br.Name, nameW))
 		}
-		rows = append(rows, cursorLine(i+1)+name+"  "+sTag.Render(strings.Join(tags, " · ")))
+		rows = append(rows, row(sel, marker, name, meta, cell{br.Updated, sDim.Render(br.Updated)}))
 	}
-	// scroll window
-	avail := max(5, m.h-14)
+	newName := "new branch…"
+	if q := strings.TrimSpace(m.filter.Value()); q != "" {
+		newName = "new branch \"" + q + "\""
+	}
+	selNew := m.bCursor >= len(list)
+	rows = append(rows, row(selNew, cell{"+", sGreen.Render("+")},
+		cell{plain: newName, styled: sGreen.Render(newName)}, cell{}, cell{}))
+
+	// scroll
+	avail := max(4, m.h-14)
 	start := 0
 	if m.bCursor >= avail {
 		start = m.bCursor - avail + 1
 	}
 	end := min(len(rows), start+avail)
-	if start > 0 {
-		b.WriteString(sDim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
+
+	var body strings.Builder
+	title := sBold.Render("Push to branch")
+	if m.fetching {
+		title += "  " + m.spin.View() + sDim.Render("refreshing "+m.opt.Remote)
 	}
-	b.WriteString(strings.Join(rows[start:end], "\n") + "\n")
+	body.WriteString(title + "\n\n")
+	body.WriteString(m.filter.View() + "\n")
+	body.WriteString(sDim.Render(strings.Repeat("─", inner)) + "\n")
+	if start > 0 {
+		body.WriteString(sDim.Render(fmt.Sprintf("  ↑ %d more", start)) + "\n")
+	}
+	body.WriteString(strings.Join(rows[start:end], "\n"))
 	if end < len(rows) {
-		b.WriteString(sDim.Render(fmt.Sprintf("  ↓ %d more", len(rows)-end)) + "\n")
+		body.WriteString("\n" + sDim.Render(fmt.Sprintf("  ↓ %d more", len(rows)-end)))
 	}
 
-	// explain what will happen
-	b.WriteString("\n")
-	if m.bCursor == 0 {
-		b.WriteString(sDim.Render("Creates a new branch from where you are, commits there and pushes it to "+m.opt.Remote+".") + "\n")
-	} else if m.bCursor-1 < len(list) {
-		t := list[m.bCursor-1]
+	var b strings.Builder
+	b.WriteString(sCardActive.Width(width).Render(body.String()) + "\n")
+
+	// what will happen
+	what := fmt.Sprintf("%d commit", len(m.commits))
+	if len(m.commits) != 1 {
+		what += "s"
+	}
+	dot := sDim.Render(" · ")
+	switch {
+	case selNew:
+		name := strings.TrimSpace(m.filter.Value())
+		if name == "" {
+			name = "…"
+		}
+		b.WriteString(" " + sGreen.Render("→ new branch ") + sBold.Render(name) + dot + what + dot + "push to " + sBold.Render(m.opt.Remote+"/"+name) + "\n")
+	case m.bCursor < len(list):
+		t := list[m.bCursor]
+		dest := "push to " + sBold.Render(m.opt.Remote+"/"+t.Name)
 		if t.Current {
-			b.WriteString(sDim.Render(fmt.Sprintf("Commits on %s and pushes to %s/%s.", t.Name, m.opt.Remote, t.Name)) + "\n")
+			b.WriteString(" " + sGreen.Render("→ ") + what + " on " + sBold.Render(t.Name) + dot + dest + "\n")
 		} else {
-			b.WriteString(sYellow.Render(fmt.Sprintf("Switches to %s (your changes come along), commits there and pushes to %s/%s.", t.Name, m.opt.Remote, t.Name)) + "\n")
+			b.WriteString(" " + sYellow.Render("→ switch to ") + sBold.Render(t.Name) + dot + what + dot + dest + "\n")
 		}
 	}
 	if m.opt.DryRun {
-		b.WriteString(sYellow.Render("Dry run: nothing will actually be changed.") + "\n")
+		b.WriteString(" " + sYellow.Render("dry run: nothing will actually change") + "\n")
 	}
-	b.WriteString("\n" + help("↑/↓", "move", "type", "filter", "enter", "select", "esc", "back to commits"))
+	b.WriteString("\n" + help("↑/↓", "move", "type", "filter", "enter", "select", "esc", "back"))
 	return b.String()
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n || n < 2 {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }

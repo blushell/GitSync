@@ -30,6 +30,8 @@ var (
 	sCardActive = sCard.BorderForeground(cAccent)
 
 	sTag = lipgloss.NewStyle().Foreground(cDim)
+
+	sRowActive = lipgloss.NewStyle().Background(lipgloss.AdaptiveColor{Light: "#EDE7FF", Dark: "#2A2440"})
 )
 
 // help renders "key desc · key desc".

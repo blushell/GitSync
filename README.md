@@ -40,7 +40,7 @@ git config --global alias.ai "!'W:/Repos/GitSync/gitsync.exe'"
 ## Usage
 
 ```
-git ai               # review → pick branch → commit → push
+git ai               # review → enter = commit & push to current branch (b = pick another)
 git ai --dry-run     # show what would happen, change nothing
 git ai --no-push     # commit on the current branch only
 git ai --single      # everything in one commit
@@ -53,9 +53,9 @@ git ai --debug       # save raw model replies to %TEMP%\gitsync-debug.log
 
 | Screen | Keys |
 |---|---|
-| Review | `↑/↓` select · `e` edit message · `m` merge into previous commit · `r` regenerate · `h` regenerate with an instruction ("use scope api") · `s` toggle single commit · `enter` continue · `q` cancel |
+| Review | `↑/↓` select · `e` edit message · `m` merge into previous commit · `r` regenerate · `h` regenerate with an instruction ("use scope api") · `s` toggle single commit · **`enter` commit & push to the current branch** · `b` pick another branch · `q` cancel |
 | Edit | `ctrl+s` save · `esc` discard |
-| Branch picker | type to filter · `↑/↓` · `enter` select · first row creates a new branch · `esc` back |
+| Branch picker (`b`) | type to filter · `↑/↓` · `enter` select · last row creates a new branch (named after your filter text) · `esc` back |
 | Secrets warning | `x` exclude those files · `r` redact values and continue · `q` cancel |
 
 ### What happens when you pick a branch
