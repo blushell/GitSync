@@ -1,0 +1,6 @@
+# holds your API key
+config.json
+# build output
+gitsync
+gitsync.exe
+*.exe~
