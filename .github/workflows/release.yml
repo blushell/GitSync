@@ -1,0 +1,86 @@
+# Builds gitsync and publishes a GitHub release whenever the version in
+# main.go (var version = "x.y.z") has no release yet.
+# Bump the version in main.go, push to main, and a release v<version> appears.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "install.ps1"
+      - "config.example.json"
+      - ".github/workflows/release.yml"
+  workflow_dispatch: # run it by hand from the Actions tab
+
+permissions:
+  contents: write # needed to create tags and releases
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read version from main.go
+        id: ver
+        run: |
+          v=$(sed -nE 's/^var version = "([^"]+)".*/\1/p' main.go)
+          if [ -z "$v" ]; then
+            echo "::error file=main.go::could not find: var version = \"x.y.z\""
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "Version in code: $v"
+
+      - name: Check whether this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ steps.ver.outputs.tag }} is already released, nothing to do. Bump the version in main.go to publish a new one."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@v7
+        if: steps.check.outputs.exists == 'false'
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        if: steps.check.outputs.exists == 'false'
+        run: go vet ./...
+
+      - name: Build
+        if: steps.check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p dist
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/gitsync.exe .
+          # a ready-to-use bundle: exe + installer + example config + readme
+          mkdir -p bundle/GitSync
+          cp dist/gitsync.exe install.ps1 config.example.json README.md bundle/GitSync/
+          (cd bundle && zip -qr "../dist/gitsync-$VERSION-windows-amd64.zip" GitSync)
+          (cd dist && sha256sum gitsync.exe *.zip > SHA256SUMS.txt)
+          ls -la dist
+
+      - name: Create release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.ver.outputs.tag }}" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "gitsync ${{ steps.ver.outputs.tag }}" \
+            --generate-notes

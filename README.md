@@ -106,3 +106,14 @@ Config lookup order: `$GITSYNC_CONFIG` â†’ `config.json` next to `gitsync.exe` â
 go build -o gitsync.exe .
 ```
 Requires Go 1.22+. (The `replace` lines in `go.mod` point `golang.org/x/*` at their official GitHub mirrors; they're harmless and can be removed.)
+
+## Releases
+
+The version lives in `main.go` (`var version = "x.y.z"`). On every push to `main` that touches the code, the **Release** GitHub Action reads that version and, if there is no release `v<version>` yet, builds `gitsync.exe` and publishes a release with:
+
+- `gitsync.exe`
+- `gitsync-<version>-windows-amd64.zip` (exe + `install.ps1` + `config.example.json` + README)
+- `SHA256SUMS.txt`
+
+Release notes are generated from the commits since the previous release. To ship a new version: bump `version` in `main.go`, commit, push. If the version didn't change, the action does nothing. It can also be started by hand from the Actions tab.
+
