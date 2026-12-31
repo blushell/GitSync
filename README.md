@@ -41,12 +41,26 @@ git config --global alias.ai "!'W:/Repos/GitSync/gitsync.exe'"
 
 ```
 git ai               # review → enter = commit & push to current branch (b = pick another)
+git ai --yes         # no interface: commit everything and push the current branch (for scripts and AI agents)
 git ai --dry-run     # show what would happen, change nothing
 git ai --no-push     # commit on the current branch only
 git ai --single      # everything in one commit
 git ai --model "qwen/qwen3-coder:free,openrouter/free"   # override models for this run
 git ai --config      # show which config file is used
 git ai --debug       # save raw model replies to %TEMP%\gitsync-debug.log
+```
+
+### AI agents and scripts
+
+`git ai --yes` skips the interface: the model writes the commits, all changes are committed, and the current branch is pushed, **including `main`**. It combines with `--no-push`, `--dry-run`, `--single` and `--model`.
+
+It exits with code 1 and a message on stderr if something goes wrong. If the secret scan finds anything, or HEAD is detached, it stops before sending or committing. It never waits for git to ask for a login, so sign in to your remote once beforehand.
+
+To have an agent use it, add this to the project's `AGENTS.md` or `CLAUDE.md`:
+
+```
+To commit and push, run `git ai --yes`. It commits every change in the repo and writes the messages itself.
+Do not use `git commit` or `git push`. If it fails, stop and tell me what it said.
 ```
 
 ### Keys
@@ -68,7 +82,7 @@ Remote branches are refreshed with a background `git fetch` while the model is w
 
 ## Safety
 
-- **Preview first** — nothing is committed until you press enter on the branch picker (or on review with `--no-push`).
+- **Preview first** — nothing is committed until you press enter on the branch picker (or on review with `--no-push`). `--yes` skips this preview.
 - **never_send** files (`.env`, keys, certs, `credentials.json`, …) are never sent *and* never committed. `.env.example` is allowed.
 - **Secret scan** of every added line (API keys, GitHub/AWS/Stripe/Slack tokens, private keys, JWTs, `password = "..."`, connection strings). If something is found you choose: exclude the file, or redact the values before sending.
 - **Diff budget** — lockfiles, minified/generated files, `dist/`, `build/`, binaries are only summarized (name + line counts). Each file's diff is capped (`max_file_chars`) and the whole request too (`max_total_chars`); smallest diffs get priority.

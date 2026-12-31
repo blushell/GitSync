@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -38,6 +39,7 @@ func main() {
 func run() error {
 	dryRun := flag.Bool("dry-run", false, "show the proposed commits and branch, change nothing")
 	noPush := flag.Bool("no-push", false, "commit on the current branch but do not push")
+	yes := flag.Bool("yes", false, "no interface, for scripts and AI agents: commit everything and push the current branch")
 	single := flag.Bool("single", false, "put everything in one commit")
 	models := flag.String("model", "", "comma-separated model ids to use instead of the configured list")
 	initCfg := flag.Bool("init", false, "write a default config.json next to the executable")
@@ -121,7 +123,11 @@ func run() error {
 	branch := gitx.CurrentBranch()
 	remote := gitx.PickRemote(cfg.Remote)
 
-	out, err := ui.Run(ui.Options{
+	decide := ui.Run
+	if *yes {
+		decide = autoAccept
+	}
+	out, err := decide(ui.Options{
 		RepoName: filepath.Base(root),
 		Files:    files,
 		Findings: changes.Scan(files),
@@ -147,6 +153,50 @@ func run() error {
 		return nil
 	}
 	return execute(out, branch, remote)
+}
+
+// autoAccept is the --yes counterpart of ui.Run: it accepts the model's commits
+// for the current branch without asking, and fails where a person would have to decide.
+func autoAccept(opt ui.Options) (ui.Outcome, error) {
+	if opt.Branch == "" {
+		return ui.Outcome{}, fmt.Errorf("HEAD is detached; switch to a branch first")
+	}
+	if len(opt.Findings) > 0 {
+		var sb strings.Builder
+		for _, f := range opt.Findings {
+			fmt.Fprintf(&sb, "\n  %s: %s: %s", f.Path, f.Rule, f.Preview)
+		}
+		return ui.Outcome{}, fmt.Errorf("possible secrets found, nothing was sent or committed:%s\nRemove them, or have a person run `git ai` to review", sb.String())
+	}
+	// Nobody is there to answer a login prompt: make git fail instead of hanging.
+	os.Setenv("GIT_TERMINAL_PROMPT", "0")
+	os.Setenv("GCM_INTERACTIVE", "false")
+
+	var sendable []changes.File
+	for _, f := range opt.Files {
+		if f.Mode == changes.Excluded {
+			fmt.Println(warnStyle.Render("skipped (not sent, not committed): " + f.Path))
+			continue
+		}
+		sendable = append(sendable, f)
+	}
+	res, err := opt.Client.Generate(context.Background(), llm.Request{
+		Files:  sendable,
+		Branch: opt.Branch,
+		Recent: opt.Recent,
+		Single: opt.Single,
+	}, func(s string) { fmt.Fprintln(os.Stderr, dimStyle.Render(s)) })
+	if err != nil {
+		return ui.Outcome{}, err
+	}
+	return ui.Outcome{
+		Accepted:     true,
+		Files:        opt.Files,
+		Commits:      res.Commits,
+		Model:        res.Model,
+		TargetBranch: opt.Branch,
+		Push:         !opt.NoPush && opt.Remote != "",
+	}, nil
 }
 
 func splitList(s string) []string {
